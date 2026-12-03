@@ -70,8 +70,8 @@ added on top of changes that the caller did not validate its commit against.
 `createCommitOnBranch` cannot set the author of a commit, so the owner of the access token is always the author. As for
 commits made in GitHub's web interface, GitHub is the committer and signs the commit. If `author` of a commit draft is
 set, it is appended to the commit message body as a `Co-authored-by` trailer in the last paragraph, e.g.
-`Co-authored-by: Jane Doe <jane@example.com>`, which GitHub shows as a co-author of the commit. GitHub links the
-co-author to a GitHub account only if the email address is associated with that account.
+`Co-authored-by: Jane Doe <jane@example.com>`. This trailer is used because GitHub shows the person as a co-author of
+the commit. GitHub links the co-author to a GitHub account only if the email address is associated with that account.
 
 The Git Database REST API can set the author, but GitHub signs commits created with it only for GitHub Apps and only
 without custom author information, so commits with an author would not be marked as verified, unlike commits created
