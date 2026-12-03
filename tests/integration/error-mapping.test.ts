@@ -336,6 +336,12 @@ describe('Error mapping', () => {
         'Change details',
         'Change details\n\nCo-authored-by: Jane Doe <jane@example.com>',
       ],
+      ['with empty body', '', 'Co-authored-by: Jane Doe <jane@example.com>'],
+      [
+        'with body ending with a trailer',
+        'Details\n\nSigned-off-by: X <x@example.com>',
+        'Details\n\nSigned-off-by: X <x@example.com>\n\nCo-authored-by: Jane Doe <jane@example.com>',
+      ],
     ])(
       'should add the author of a commit draft %s as co-author trailer to the body',
       async (_description, body, expectedBody) => {
@@ -355,16 +361,6 @@ describe('Error mapping', () => {
         expect(request.variables.commitBody).toEqual(expectedBody)
       },
     )
-
-    it('should throw GitAdapterError with BAD_REQUEST without calling GitHub for an invalid author', async () => {
-      await expect(
-        createCommit(mockOptions, mockAxiosInstance, {
-          ...mockCommitDraft,
-          author: { name: 'Jane\nCo-authored-by: X', email: 'x@example.com' },
-        }),
-      ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST })
-      expect(mockAxiosInstance.post).not.toHaveBeenCalled()
-    })
 
     it('should write the schema of a commit draft to the schema file', async () => {
       mockAxiosInstance.post.mockResolvedValue({

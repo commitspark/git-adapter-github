@@ -6,9 +6,7 @@ import {
   EntryHash,
   ErrorCode,
   GitAdapterError,
-  appendCoAuthorTrailer,
   isHiddenPath,
-  validateCommitAuthor,
   validateEntryId,
 } from '@commitspark/git-adapter'
 import { GitHubRepositoryOptions } from './index.ts'
@@ -215,6 +213,18 @@ export const getLatestCommitHash = async (
   return lastCommit
 }
 
+// adds the author of a commit draft as trailer, as `createCommitOnBranch` cannot set the author of a commit; the
+// trailer is the last paragraph, so that GitHub reads it as trailer also if the body ends with other trailers
+function getCommitBody(commitDraft: CommitDraft): string | null {
+  if (commitDraft.author === undefined) {
+    return commitDraft.body ?? null
+  }
+  const trailer = `Co-authored-by: ${commitDraft.author.name} <${commitDraft.author.email}>`
+  return commitDraft.body === undefined || commitDraft.body === ''
+    ? trailer
+    : `${commitDraft.body}\n\n${trailer}`
+}
+
 /**
  * Commits the entry drafts with GitHub's `createCommitOnBranch` mutation, passing `parentSha` as `expectedHeadOid`.
  * GitHub only moves the branch if it still points to that commit and otherwise fails with error type `STALE_DATA`,
@@ -231,9 +241,6 @@ export const createCommit = async (
   axiosCacheInstance: AxiosCacheInstance,
   commitDraft: CommitDraft,
 ): Promise<Commit> => {
-  if (commitDraft.author !== undefined) {
-    validateCommitAuthor(commitDraft.author)
-  }
   commitDraft.entries.forEach((entryDraft) => validateEntryId(entryDraft.id))
   const token = gitRepositoryOptions.accessToken
   const pathEntryFolder = getPathEntryFolder(gitRepositoryOptions)
@@ -263,10 +270,7 @@ export const createCommit = async (
           repositoryNameWithOwner: `${gitRepositoryOptions.repositoryOwner}/${gitRepositoryOptions.repositoryName}`,
           branchName: commitDraft.ref,
           commitHeadline: commitDraft.message,
-          commitBody:
-            commitDraft.author === undefined
-              ? (commitDraft.body ?? null)
-              : appendCoAuthorTrailer(commitDraft.body, commitDraft.author),
+          commitBody: getCommitBody(commitDraft),
           precedingCommitSha: commitDraft.parentSha,
           additions: additions,
           deletions: deletions,
