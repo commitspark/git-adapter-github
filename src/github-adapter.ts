@@ -223,8 +223,8 @@ export const getLatestCommitHash = async (
  *
  * `createCommitOnBranch` cannot set the author of a commit, so the author of a commit draft is added as
  * `Co-authored-by` trailer to the body, and the owner of the access token is the author. The Git Database REST API
- * could set the author, but GitHub does not sign commits with custom author information, so they would no longer be
- * marked as verified.
+ * could set the author, but commits created with it are only signed for GitHub Apps and only without custom author
+ * information, so they would no longer be marked as verified.
  */
 export const createCommit = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
