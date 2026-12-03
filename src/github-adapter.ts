@@ -219,12 +219,6 @@ export const getLatestCommitHash = async (
  * GitHub only moves the branch if it still points to that commit and otherwise fails with error type `STALE_DATA`,
  * which is mapped to `CONFLICT`. This atomic check satisfies the commit precondition of the adapter interface, so that
  * callers can repeat their validation against the new branch head instead of overwriting changes they have not seen.
- *
- * `createCommitOnBranch` cannot set the author of a commit, so the owner of the access token is the author, and the
- * author of a commit draft is appended to the body as a `Co-authored-by` trailer in the last paragraph. The Git
- * Database REST API can set the author, but GitHub signs commits created with it only for GitHub Apps and only without
- * custom author information, so commits with an author would not be marked as verified, unlike commits created with
- * `createCommitOnBranch`.
  */
 export const createCommit = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
