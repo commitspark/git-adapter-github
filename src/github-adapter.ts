@@ -16,6 +16,7 @@ import {
   createLatestCommitQuery,
 } from './github-api/graphql-query-factory.ts'
 import { convertEntriesToActions } from './util/entries-to-actions-converter.ts'
+import { createCommitMessage } from './util/commit-message-factory.ts'
 import { AdditionModel } from './model/addition.model.ts'
 import {
   getEntryIdFromPath,
@@ -213,17 +214,6 @@ export const getLatestCommitHash = async (
   return lastCommit
 }
 
-// the trailer is appended as a separate last paragraph, as required by the adapter contract
-function getCommitBody(commitDraft: CommitDraft): string | null {
-  if (commitDraft.author === undefined) {
-    return commitDraft.body ?? null
-  }
-  const trailer = `Co-authored-by: ${commitDraft.author.name} <${commitDraft.author.email}>`
-  return commitDraft.body === undefined || commitDraft.body === ''
-    ? trailer
-    : `${commitDraft.body}\n\n${trailer}`
-}
-
 /**
  * Commits the entry drafts with GitHub's `createCommitOnBranch` mutation, passing `parentSha` as `expectedHeadOid`.
  * GitHub only moves the branch if it still points to that commit and otherwise fails with error type `STALE_DATA`,
@@ -259,6 +249,7 @@ export const createCommit = async (
   }
 
   const mutateCommit = createCommitMutation()
+  const commitMessage = createCommitMessage(commitDraft)
 
   let response: CacheAxiosResponse | undefined
   try {
@@ -269,8 +260,8 @@ export const createCommit = async (
         variables: {
           repositoryNameWithOwner: `${gitRepositoryOptions.repositoryOwner}/${gitRepositoryOptions.repositoryName}`,
           branchName: commitDraft.ref,
-          commitHeadline: commitDraft.message,
-          commitBody: getCommitBody(commitDraft),
+          commitHeadline: commitMessage.headline,
+          commitBody: commitMessage.body,
           precedingCommitSha: commitDraft.parentSha,
           additions: additions,
           deletions: deletions,

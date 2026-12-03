@@ -325,42 +325,23 @@ describe('Error mapping', () => {
       },
     )
 
-    it.each([
-      [
-        'without body',
-        undefined,
-        'Co-authored-by: Jane Doe <jane@example.com>',
-      ],
-      [
-        'with body',
-        'Change details',
-        'Change details\n\nCo-authored-by: Jane Doe <jane@example.com>',
-      ],
-      ['with empty body', '', 'Co-authored-by: Jane Doe <jane@example.com>'],
-      [
-        'with body ending with a trailer',
-        'Details\n\nSigned-off-by: X <x@example.com>',
-        'Details\n\nSigned-off-by: X <x@example.com>\n\nCo-authored-by: Jane Doe <jane@example.com>',
-      ],
-    ])(
-      'should add the author of a commit draft %s as co-author trailer to the body',
-      async (_description, body, expectedBody) => {
-        mockAxiosInstance.post.mockResolvedValue({
-          data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
-        } as Partial<AxiosResponse> as AxiosResponse)
+    // the format of the trailer is covered by the unit tests of createCommitMessage()
+    it('should pass the author of a commit draft as co-author trailer in the body', async () => {
+      mockAxiosInstance.post.mockResolvedValue({
+        data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
+      } as Partial<AxiosResponse> as AxiosResponse)
 
-        await createCommit(mockOptions, mockAxiosInstance, {
-          ...mockCommitDraft,
-          body,
-          author: { name: 'Jane Doe', email: 'jane@example.com' },
-        })
-        const request = mockAxiosInstance.post.mock.calls[0][1] as {
-          variables: { commitHeadline: string; commitBody: string | null }
-        }
-        expect(request.variables.commitHeadline).toEqual('Test commit')
-        expect(request.variables.commitBody).toEqual(expectedBody)
-      },
-    )
+      await createCommit(mockOptions, mockAxiosInstance, {
+        ...mockCommitDraft,
+        author: { name: 'Jane Doe', email: 'jane@example.com' },
+      })
+      const request = mockAxiosInstance.post.mock.calls[0][1] as {
+        variables: { commitBody: string | null }
+      }
+      expect(request.variables.commitBody).toEqual(
+        'Co-authored-by: Jane Doe <jane@example.com>',
+      )
+    })
 
     it('should write the schema of a commit draft to the schema file', async () => {
       mockAxiosInstance.post.mockResolvedValue({
