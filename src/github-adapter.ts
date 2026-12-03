@@ -16,6 +16,7 @@ import {
   createLatestCommitQuery,
 } from './github-api/graphql-query-factory.ts'
 import { convertEntriesToActions } from './util/entries-to-actions-converter.ts'
+import { createCommitMessage } from './util/commit-message-factory.ts'
 import { AdditionModel } from './model/addition.model.ts'
 import {
   getEntryIdFromPath,
@@ -242,6 +243,7 @@ export const createCommit = async (
   }
 
   const mutateCommit = createCommitMutation()
+  const commitMessage = createCommitMessage(commitDraft)
 
   let response: CacheAxiosResponse | undefined
   try {
@@ -252,8 +254,8 @@ export const createCommit = async (
         variables: {
           repositoryNameWithOwner: `${gitRepositoryOptions.repositoryOwner}/${gitRepositoryOptions.repositoryName}`,
           branchName: commitDraft.ref,
-          commitHeadline: commitDraft.message,
-          commitBody: commitDraft.body ?? null,
+          commitHeadline: commitMessage.headline,
+          commitBody: commitMessage.body,
           precedingCommitSha: commitDraft.parentSha,
           additions: additions,
           deletions: deletions,

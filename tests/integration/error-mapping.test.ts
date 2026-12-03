@@ -325,6 +325,24 @@ describe('Error mapping', () => {
       },
     )
 
+    // the format of the trailer is covered by the unit tests of createCommitMessage()
+    it('should pass the author of a commit draft as co-author trailer in the body', async () => {
+      mockAxiosInstance.post.mockResolvedValue({
+        data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
+      } as Partial<AxiosResponse> as AxiosResponse)
+
+      await createCommit(mockOptions, mockAxiosInstance, {
+        ...mockCommitDraft,
+        author: { name: 'Jane Doe', email: 'jane@example.com' },
+      })
+      const request = mockAxiosInstance.post.mock.calls[0][1] as {
+        variables: { commitBody: string | null }
+      }
+      expect(request.variables.commitBody).toEqual(
+        'Co-authored-by: Jane Doe <jane@example.com>',
+      )
+    })
+
     it('should write the schema of a commit draft to the schema file', async () => {
       mockAxiosInstance.post.mockResolvedValue({
         data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
