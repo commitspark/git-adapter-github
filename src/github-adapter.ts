@@ -213,8 +213,7 @@ export const getLatestCommitHash = async (
   return lastCommit
 }
 
-// adds the author of a commit draft as trailer, as `createCommitOnBranch` cannot set the author of a commit; the
-// trailer is the last paragraph, so that GitHub reads it as trailer also if the body ends with other trailers
+// the trailer is appended as a separate last paragraph, as required by the adapter contract
 function getCommitBody(commitDraft: CommitDraft): string | null {
   if (commitDraft.author === undefined) {
     return commitDraft.body ?? null
@@ -231,10 +230,11 @@ function getCommitBody(commitDraft: CommitDraft): string | null {
  * which is mapped to `CONFLICT`. This atomic check satisfies the commit precondition of the adapter interface, so that
  * callers can repeat their validation against the new branch head instead of overwriting changes they have not seen.
  *
- * `createCommitOnBranch` cannot set the author of a commit, so the author of a commit draft is added as
- * `Co-authored-by` trailer to the body, and the owner of the access token is the author. The Git Database REST API
- * could set the author, but commits created with it are only signed for GitHub Apps and only without custom author
- * information, so they would no longer be marked as verified.
+ * `createCommitOnBranch` cannot set the author of a commit, so the owner of the access token is the author, and the
+ * author of a commit draft is appended to the body as a `Co-authored-by` trailer in the last paragraph. The Git
+ * Database REST API can set the author, but GitHub signs commits created with it only for GitHub Apps and only without
+ * custom author information, so commits with an author would not be marked as verified, unlike commits created with
+ * `createCommitOnBranch`.
  */
 export const createCommit = async (
   gitRepositoryOptions: GitHubRepositoryOptions,

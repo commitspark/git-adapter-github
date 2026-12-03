@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add field `author` of a commit draft as `Co-authored-by` trailer to the commit message body, so that the person who
-  made a change is recorded; GitHub's `createCommitOnBranch` cannot set the author, so the owner of the access token
-  stays the author
+- Append field `author` of a commit draft to the commit message body as a `Co-authored-by` trailer, so that the person
+  who made a change is recorded; the owner of the access token stays the author, as GitHub's `createCommitOnBranch`
+  cannot set the author
 
 ## [2.0.0-beta.4] - 2026-11-26
 
