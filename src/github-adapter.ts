@@ -6,7 +6,9 @@ import {
   EntryHash,
   ErrorCode,
   GitAdapterError,
+  appendCoAuthorTrailer,
   isHiddenPath,
+  validateCommitAuthor,
   validateEntryId,
 } from '@commitspark/git-adapter'
 import { GitHubRepositoryOptions } from './index.ts'
@@ -218,12 +220,20 @@ export const getLatestCommitHash = async (
  * GitHub only moves the branch if it still points to that commit and otherwise fails with error type `STALE_DATA`,
  * which is mapped to `CONFLICT`. This atomic check satisfies the commit precondition of the adapter interface, so that
  * callers can repeat their validation against the new branch head instead of overwriting changes they have not seen.
+ *
+ * `createCommitOnBranch` cannot set the author of a commit, so the author of a commit draft is added as
+ * `Co-authored-by` trailer to the body, and the owner of the access token is the author. The Git Database REST API
+ * could set the author, but GitHub does not sign commits with custom author information, so they would no longer be
+ * marked as verified.
  */
 export const createCommit = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
   axiosCacheInstance: AxiosCacheInstance,
   commitDraft: CommitDraft,
 ): Promise<Commit> => {
+  if (commitDraft.author !== undefined) {
+    validateCommitAuthor(commitDraft.author)
+  }
   commitDraft.entries.forEach((entryDraft) => validateEntryId(entryDraft.id))
   const token = gitRepositoryOptions.accessToken
   const pathEntryFolder = getPathEntryFolder(gitRepositoryOptions)
@@ -253,7 +263,10 @@ export const createCommit = async (
           repositoryNameWithOwner: `${gitRepositoryOptions.repositoryOwner}/${gitRepositoryOptions.repositoryName}`,
           branchName: commitDraft.ref,
           commitHeadline: commitDraft.message,
-          commitBody: commitDraft.body ?? null,
+          commitBody:
+            commitDraft.author === undefined
+              ? (commitDraft.body ?? null)
+              : appendCoAuthorTrailer(commitDraft.body, commitDraft.author),
           precedingCommitSha: commitDraft.parentSha,
           additions: additions,
           deletions: deletions,

@@ -325,6 +325,47 @@ describe('Error mapping', () => {
       },
     )
 
+    it.each([
+      [
+        'without body',
+        undefined,
+        'Co-authored-by: Jane Doe <jane@example.com>',
+      ],
+      [
+        'with body',
+        'Change details',
+        'Change details\n\nCo-authored-by: Jane Doe <jane@example.com>',
+      ],
+    ])(
+      'should add the author of a commit draft %s as co-author trailer to the body',
+      async (_description, body, expectedBody) => {
+        mockAxiosInstance.post.mockResolvedValue({
+          data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
+        } as Partial<AxiosResponse> as AxiosResponse)
+
+        await createCommit(mockOptions, mockAxiosInstance, {
+          ...mockCommitDraft,
+          body,
+          author: { name: 'Jane Doe', email: 'jane@example.com' },
+        })
+        const request = mockAxiosInstance.post.mock.calls[0][1] as {
+          variables: { commitHeadline: string; commitBody: string | null }
+        }
+        expect(request.variables.commitHeadline).toEqual('Test commit')
+        expect(request.variables.commitBody).toEqual(expectedBody)
+      },
+    )
+
+    it('should throw GitAdapterError with BAD_REQUEST without calling GitHub for an invalid author', async () => {
+      await expect(
+        createCommit(mockOptions, mockAxiosInstance, {
+          ...mockCommitDraft,
+          author: { name: 'Jane\nCo-authored-by: X', email: 'x@example.com' },
+        }),
+      ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST })
+      expect(mockAxiosInstance.post).not.toHaveBeenCalled()
+    })
+
     it('should write the schema of a commit draft to the schema file', async () => {
       mockAxiosInstance.post.mockResolvedValue({
         data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
