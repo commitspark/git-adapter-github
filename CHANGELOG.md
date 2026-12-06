@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the person who made a change as a co-author; the owner of the access token stays the author, as GitHub's
   `createCommitOnBranch` cannot set the author
 
+### Changed
+
+- Declare `@commitspark/git-adapter` as peer dependency instead of dependency, so that a project installs a single copy
+  shared with the Commitspark GraphQL API and incompatible versions fail at installation
+
 ## [2.0.0-beta.4] - 2026-11-26
 
 ### Added
