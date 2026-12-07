@@ -1,17 +1,14 @@
-import { AxiosCacheInstance, CacheAxiosResponse } from 'axios-cache-interceptor'
 import { GitHubRepositoryOptions } from '../index.ts'
 import { ErrorCode, GitAdapterError } from '@commitspark/git-adapter'
 import {
   COMMIT_ALIAS,
   createBlobsContentByFilePathsQuery,
 } from './graphql-query-factory.ts'
-import { cacheOnlyIf } from '../axios/cached-instance.ts'
-import { GITHUB_GRAPHQL_API_URL, QUERY_BATCH_SIZE } from '../types.ts'
-import { handleGraphQLErrors, handleHttpErrors } from '../errors.ts'
+import { QUERY_BATCH_SIZE } from '../types.ts'
+import { postGraphQL, ResponseBody } from './github-request.ts'
 
 export const getEntryContent = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
-  axiosCacheInstance: AxiosCacheInstance,
   commitHash: string,
   filePaths: string[],
 ): Promise<Map<string, string>> => {
@@ -26,38 +23,22 @@ export const getEntryContent = async (
   const requestPromises = []
   for (const contentQuery of queries) {
     requestPromises.push(
-      axiosCacheInstance
-        .post(
-          GITHUB_GRAPHQL_API_URL,
-          {
-            query: contentQuery,
-            variables: {
-              repositoryOwner: gitRepositoryOptions.repositoryOwner,
-              repositoryName: gitRepositoryOptions.repositoryName,
-            },
-          },
-          {
-            headers: {
-              authorization: `Bearer ${gitRepositoryOptions.accessToken}`,
-            },
-            timeout: 30000,
-            cache: cacheOnlyIf(
-              (response) =>
-                response.data?.data?.repository?.[COMMIT_ALIAS]?.oid !==
-                undefined,
-            ),
-          },
-        )
-        // map only failed requests, so that errors of processing the response are not mapped again
-        .catch(handleHttpErrors)
-        .then((contentResponse) =>
-          processContentResponse(
-            filePathsContentMap,
-            queryFilenameAliasMap,
-            contentResponse,
-            commitHash,
-          ),
+      postGraphQL(
+        gitRepositoryOptions,
+        contentQuery,
+        {
+          repositoryOwner: gitRepositoryOptions.repositoryOwner,
+          repositoryName: gitRepositoryOptions.repositoryName,
+        },
+        30000,
+      ).then((contentResponse) =>
+        processContentResponse(
+          filePathsContentMap,
+          queryFilenameAliasMap,
+          contentResponse,
+          commitHash,
         ),
+      ),
     )
   }
   await Promise.all(requestPromises)
@@ -68,12 +49,11 @@ export const getEntryContent = async (
 const processContentResponse = (
   filePathsContentMap: Map<string, string>,
   queryFilenameAliasMap: Map<string, string>,
-  contentResponse: CacheAxiosResponse,
+  contentResponse: ResponseBody,
   commitHash: string,
 ): void => {
-  handleGraphQLErrors(contentResponse)
   const { [COMMIT_ALIAS]: commit, ...filesResponseData } = contentResponse.data
-    .data.repository as Record<string, { text?: string; oid?: string } | null>
+    .repository as Record<string, { text?: string; oid?: string } | null>
   // an object that is no commit, e.g. a tree, yields an empty object without `oid`
   if (!commit?.oid) {
     throw new GitAdapterError(

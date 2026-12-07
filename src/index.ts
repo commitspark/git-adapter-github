@@ -1,5 +1,4 @@
 import { GitAdapter, CommitDraft } from '@commitspark/git-adapter'
-import { createAxiosCachedInstance } from './axios/cached-instance.ts'
 import {
   createCommit,
   getEntriesByIds,
@@ -19,23 +18,16 @@ export interface GitHubRepositoryOptions {
 export function createAdapter(
   gitRepositoryOptions: GitHubRepositoryOptions,
 ): GitAdapter {
-  const axiosCacheInstance = createAxiosCachedInstance()
-
   return {
     getEntryHashes: (commitHash: string) =>
-      getEntryHashes(gitRepositoryOptions, axiosCacheInstance, commitHash),
+      getEntryHashes(gitRepositoryOptions, commitHash),
     getEntriesByIds: (commitHash: string, ids: string[]) =>
-      getEntriesByIds(
-        gitRepositoryOptions,
-        axiosCacheInstance,
-        commitHash,
-        ids,
-      ),
+      getEntriesByIds(gitRepositoryOptions, commitHash, ids),
     getSchema: (commitHash: string) =>
-      getSchema(gitRepositoryOptions, axiosCacheInstance, commitHash),
+      getSchema(gitRepositoryOptions, commitHash),
     getLatestCommitHash: (ref: string) =>
-      getLatestCommitHash(gitRepositoryOptions, axiosCacheInstance, ref),
+      getLatestCommitHash(gitRepositoryOptions, ref),
     createCommit: (commitDraft: CommitDraft) =>
-      createCommit(gitRepositoryOptions, axiosCacheInstance, commitDraft),
+      createCommit(gitRepositoryOptions, commitDraft),
   }
 }

@@ -1,5 +1,3 @@
-import { AxiosCacheInstance } from 'axios-cache-interceptor'
-import { AxiosError, AxiosResponse } from 'axios'
 import { ErrorCode, GitAdapterError } from '@commitspark/git-adapter'
 import {
   createCommit,
@@ -17,94 +15,89 @@ describe('Error mapping', () => {
     accessToken: 'test-token',
   }
 
-  let mockAxiosInstance: jest.Mocked<AxiosCacheInstance>
+  let mockFetch: jest.SpiedFunction<typeof fetch>
+
+  const jsonResponse = (body: unknown, status = 200) =>
+    ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    }) as Response
+
+  const postedBody = (callIndex: number) =>
+    JSON.parse(mockFetch.mock.calls[callIndex][1]?.body as string) as unknown
 
   beforeEach(() => {
-    mockAxiosInstance = {
-      post: jest.fn(),
-      get: jest.fn(),
-    } as unknown as jest.Mocked<AxiosCacheInstance>
+    mockFetch = jest.spyOn(globalThis, 'fetch')
+  })
+
+  afterEach(() => {
+    mockFetch.mockRestore()
   })
 
   describe('getEntryContent', () => {
-    it('should throw GitAdapterError with NOT_FOUND when axios throws 404', async () => {
-      const axiosError = new AxiosError('Not Found')
-      axiosError.response = {
-        status: 404,
-        data: { message: 'Repository not found' },
-      } as Partial<AxiosResponse> as AxiosResponse
-
-      mockAxiosInstance.post.mockRejectedValue(axiosError)
+    it('should throw GitAdapterError with NOT_FOUND when GitHub responds with status 404', async () => {
+      mockFetch.mockResolvedValue(
+        jsonResponse({ message: 'Repository not found' }, 404),
+      )
 
       await expect(
-        getEntryContent(mockOptions, mockAxiosInstance, 'abc123', ['file.txt']),
+        getEntryContent(mockOptions, 'abc123', ['file.txt']),
       ).rejects.toThrow(
         new GitAdapterError(ErrorCode.NOT_FOUND, 'Repository not found'),
       )
     })
 
     it('should throw GitAdapterError with NOT_FOUND when GraphQL returns NOT_FOUND error', async () => {
-      const graphqlResponse: AxiosResponse = {
-        data: {
-          errors: [
-            {
-              type: 'NOT_FOUND',
-              message: 'Resource not found',
-            },
-          ],
-        },
-      } as Partial<AxiosResponse> as AxiosResponse
+      const graphqlResponse = {
+        errors: [
+          {
+            type: 'NOT_FOUND',
+            message: 'Resource not found',
+          },
+        ],
+      }
 
-      mockAxiosInstance.post.mockResolvedValue(graphqlResponse)
+      mockFetch.mockResolvedValue(jsonResponse(graphqlResponse))
 
       await expect(
-        getEntryContent(mockOptions, mockAxiosInstance, 'abc123', ['file.txt']),
+        getEntryContent(mockOptions, 'abc123', ['file.txt']),
       ).rejects.toThrow(
         new GitAdapterError(
           ErrorCode.NOT_FOUND,
-          JSON.stringify(graphqlResponse.data.errors),
+          JSON.stringify(graphqlResponse.errors),
         ),
       )
     })
   })
 
   describe('getSchema', () => {
-    it('should throw GitAdapterError with FORBIDDEN when axios returns 403', async () => {
-      const axiosError = new AxiosError('Forbidden')
-      axiosError.response = {
-        status: 403,
-        data: { message: 'Access forbidden' },
-      } as Partial<AxiosResponse> as AxiosResponse
+    it('should throw GitAdapterError with FORBIDDEN when GitHub responds with status 403', async () => {
+      mockFetch.mockResolvedValue(
+        jsonResponse({ message: 'Access forbidden' }, 403),
+      )
 
-      mockAxiosInstance.post.mockRejectedValue(axiosError)
-
-      await expect(
-        getSchema(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toThrow(
+      await expect(getSchema(mockOptions, 'abc123')).rejects.toThrow(
         new GitAdapterError(ErrorCode.FORBIDDEN, 'Access forbidden'),
       )
     })
 
     it('should throw GitAdapterError with FORBIDDEN when GraphQL returns FORBIDDEN error', async () => {
-      const graphqlResponse: AxiosResponse = {
-        data: {
-          errors: [
-            {
-              type: 'FORBIDDEN',
-              message: 'Access denied',
-            },
-          ],
-        },
-      } as Partial<AxiosResponse> as AxiosResponse
+      const graphqlResponse = {
+        errors: [
+          {
+            type: 'FORBIDDEN',
+            message: 'Access denied',
+          },
+        ],
+      }
 
-      mockAxiosInstance.post.mockResolvedValue(graphqlResponse)
+      mockFetch.mockResolvedValue(jsonResponse(graphqlResponse))
 
-      await expect(
-        getSchema(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toThrow(
+      await expect(getSchema(mockOptions, 'abc123')).rejects.toThrow(
         new GitAdapterError(
           ErrorCode.FORBIDDEN,
-          JSON.stringify(graphqlResponse.data.errors),
+          JSON.stringify(graphqlResponse.errors),
         ),
       )
     })
@@ -128,28 +121,24 @@ describe('Error mapping', () => {
     ])(
       'should report %s with code %s',
       async (_description, repository, code) => {
-        mockAxiosInstance.post.mockResolvedValue({
-          data: { data: { repository } },
-        } as Partial<AxiosResponse> as AxiosResponse)
+        mockFetch.mockResolvedValue(jsonResponse({ data: { repository } }))
 
-        await expect(
-          getSchema(mockOptions, mockAxiosInstance, 'abc123'),
-        ).rejects.toMatchObject({ code })
+        await expect(getSchema(mockOptions, 'abc123')).rejects.toMatchObject({
+          code,
+        })
       },
     )
 
     it('should return an empty schema file as empty schema', async () => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: {
+      mockFetch.mockResolvedValue(
+        jsonResponse({
           data: {
             repository: { commit: { oid: 'abc123' }, object: { text: '' } },
           },
-        },
-      } as Partial<AxiosResponse> as AxiosResponse)
+        }),
+      )
 
-      await expect(
-        getSchema(mockOptions, mockAxiosInstance, 'abc123'),
-      ).resolves.toBe('')
+      await expect(getSchema(mockOptions, 'abc123')).resolves.toBe('')
     })
   })
 
@@ -169,30 +158,30 @@ describe('Error mapping', () => {
     ])(
       'should return the commit hash of %s',
       async (_description, repository, expectedCommitHash) => {
-        mockAxiosInstance.post.mockResolvedValue({
-          data: { data: { repository: repository } },
-        } as Partial<AxiosResponse> as AxiosResponse)
+        mockFetch.mockResolvedValue(
+          jsonResponse({ data: { repository: repository } }),
+        )
 
-        await expect(
-          getLatestCommitHash(mockOptions, mockAxiosInstance, 'ref'),
-        ).resolves.toEqual(expectedCommitHash)
+        await expect(getLatestCommitHash(mockOptions, 'ref')).resolves.toEqual(
+          expectedCommitHash,
+        )
       },
     )
 
     it('should throw GitAdapterError with NOT_FOUND when the ref does not lead to a commit', async () => {
       // e.g. an expression for a tree, of which only commits are selected
-      mockAxiosInstance.post.mockResolvedValue({
-        data: { data: { repository: { ref: null, object: {} } } },
-      } as Partial<AxiosResponse> as AxiosResponse)
+      mockFetch.mockResolvedValue(
+        jsonResponse({ data: { repository: { ref: null, object: {} } } }),
+      )
 
       await expect(
-        getLatestCommitHash(mockOptions, mockAxiosInstance, 'main:path'),
+        getLatestCommitHash(mockOptions, 'main:path'),
       ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
     })
 
     it('should resolve a name used by both a branch and a tag to the branch', async () => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: {
+      mockFetch.mockResolvedValue(
+        jsonResponse({
           data: {
             repository: {
               branch: { target: { oid: 'branch-commit' } },
@@ -200,13 +189,13 @@ describe('Error mapping', () => {
               object: { oid: 'tag-commit' },
             },
           },
-        },
-      } as Partial<AxiosResponse> as AxiosResponse)
+        }),
+      )
 
-      await expect(
-        getLatestCommitHash(mockOptions, mockAxiosInstance, 'same'),
-      ).resolves.toEqual('branch-commit')
-      const request = mockAxiosInstance.post.mock.calls[0][1] as {
+      await expect(getLatestCommitHash(mockOptions, 'same')).resolves.toEqual(
+        'branch-commit',
+      )
+      const request = postedBody(0) as {
         variables: Record<string, string>
       }
       expect(request.variables).toMatchObject({
@@ -215,42 +204,32 @@ describe('Error mapping', () => {
       })
     })
 
-    it('should throw GitAdapterError with UNAUTHORIZED when axios returns 401', async () => {
-      const axiosError = new AxiosError('Unauthorized')
-      axiosError.response = {
-        status: 401,
-        data: { message: 'Invalid credentials' },
-      } as Partial<AxiosResponse> as AxiosResponse
+    it('should throw GitAdapterError with UNAUTHORIZED when GitHub responds with status 401', async () => {
+      mockFetch.mockResolvedValue(
+        jsonResponse({ message: 'Invalid credentials' }, 401),
+      )
 
-      mockAxiosInstance.post.mockRejectedValue(axiosError)
-
-      await expect(
-        getLatestCommitHash(mockOptions, mockAxiosInstance, 'main'),
-      ).rejects.toThrow(
+      await expect(getLatestCommitHash(mockOptions, 'main')).rejects.toThrow(
         new GitAdapterError(ErrorCode.UNAUTHORIZED, 'Invalid credentials'),
       )
     })
 
     it('should throw GitAdapterError with TOO_MANY_REQUESTS when GraphQL returns RATE_LIMITED error', async () => {
-      const graphqlResponse: AxiosResponse = {
-        data: {
-          errors: [
-            {
-              type: 'RATE_LIMITED',
-              message: 'Rate limit exceeded',
-            },
-          ],
-        },
-      } as Partial<AxiosResponse> as AxiosResponse
+      const graphqlResponse = {
+        errors: [
+          {
+            type: 'RATE_LIMITED',
+            message: 'Rate limit exceeded',
+          },
+        ],
+      }
 
-      mockAxiosInstance.post.mockResolvedValue(graphqlResponse)
+      mockFetch.mockResolvedValue(jsonResponse(graphqlResponse))
 
-      await expect(
-        getLatestCommitHash(mockOptions, mockAxiosInstance, 'main'),
-      ).rejects.toThrow(
+      await expect(getLatestCommitHash(mockOptions, 'main')).rejects.toThrow(
         new GitAdapterError(
           ErrorCode.TOO_MANY_REQUESTS,
-          JSON.stringify(graphqlResponse.data.errors),
+          JSON.stringify(graphqlResponse.errors),
         ),
       )
     })
@@ -264,35 +243,37 @@ describe('Error mapping', () => {
       entries: [],
     }
 
-    it('should throw GitAdapterError with CONFLICT when axios returns 409', async () => {
-      const axiosError = new AxiosError('Conflict')
-      axiosError.response = {
-        status: 409,
-        data: { message: 'Merge conflict detected' },
-      } as Partial<AxiosResponse> as AxiosResponse
+    it('should throw GitAdapterError with CONFLICT when GitHub responds with status 409', async () => {
+      mockFetch.mockResolvedValue(
+        jsonResponse({ message: 'Merge conflict detected' }, 409),
+      )
 
-      mockAxiosInstance.post.mockRejectedValue(axiosError)
-
-      await expect(
-        createCommit(mockOptions, mockAxiosInstance, mockCommitDraft),
-      ).rejects.toThrow(
+      await expect(createCommit(mockOptions, mockCommitDraft)).rejects.toThrow(
         new GitAdapterError(ErrorCode.CONFLICT, 'Merge conflict detected'),
       )
     })
 
     it('should pass the parent commit as expected head of the branch', async () => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
-      } as Partial<AxiosResponse> as AxiosResponse)
+      mockFetch.mockResolvedValue(
+        jsonResponse({ data: { commitCreate: { commit: { oid: 'new123' } } } }),
+      )
 
-      await expect(
-        createCommit(mockOptions, mockAxiosInstance, mockCommitDraft),
-      ).resolves.toEqual({ commitHash: 'new123' })
-      const request = mockAxiosInstance.post.mock.calls[0][1] as {
+      await expect(createCommit(mockOptions, mockCommitDraft)).resolves.toEqual(
+        { commitHash: 'new123' },
+      )
+      const request = postedBody(0) as {
         query: string
         variables: { precedingCommitSha: string }
       }
       expect(request.query).toContain('expectedHeadOid: $precedingCommitSha')
+      expect(mockFetch.mock.calls[0][0]).toBe('https://api.github.com/graphql')
+      expect(mockFetch.mock.calls[0][1]).toMatchObject({
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer test-token',
+          'content-type': 'application/json',
+        },
+      })
       expect(request.variables.precedingCommitSha).toEqual('parent123')
     })
 
@@ -306,15 +287,17 @@ describe('Error mapping', () => {
     ])(
       'should pass message and body of a commit draft %s as headline and body',
       async (_description, body, expectedBody) => {
-        mockAxiosInstance.post.mockResolvedValue({
-          data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
-        } as Partial<AxiosResponse> as AxiosResponse)
+        mockFetch.mockResolvedValue(
+          jsonResponse({
+            data: { commitCreate: { commit: { oid: 'new123' } } },
+          }),
+        )
 
-        await createCommit(mockOptions, mockAxiosInstance, {
+        await createCommit(mockOptions, {
           ...mockCommitDraft,
           body,
         })
-        const request = mockAxiosInstance.post.mock.calls[0][1] as {
+        const request = postedBody(0) as {
           query: string
           variables: { commitHeadline: string; commitBody: string | null }
         }
@@ -327,15 +310,15 @@ describe('Error mapping', () => {
 
     // the format of the trailer is covered by the unit tests of createCommitMessage()
     it('should pass the author of a commit draft as co-author trailer in the body', async () => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
-      } as Partial<AxiosResponse> as AxiosResponse)
+      mockFetch.mockResolvedValue(
+        jsonResponse({ data: { commitCreate: { commit: { oid: 'new123' } } } }),
+      )
 
-      await createCommit(mockOptions, mockAxiosInstance, {
+      await createCommit(mockOptions, {
         ...mockCommitDraft,
         author: { name: 'Jane Doe', email: 'jane@example.com' },
       })
-      const request = mockAxiosInstance.post.mock.calls[0][1] as {
+      const request = postedBody(0) as {
         variables: { commitBody: string | null }
       }
       expect(request.variables.commitBody).toEqual(
@@ -344,15 +327,15 @@ describe('Error mapping', () => {
     })
 
     it('should write the schema of a commit draft to the schema file', async () => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
-      } as Partial<AxiosResponse> as AxiosResponse)
+      mockFetch.mockResolvedValue(
+        jsonResponse({ data: { commitCreate: { commit: { oid: 'new123' } } } }),
+      )
 
-      await createCommit(mockOptions, mockAxiosInstance, {
+      await createCommit(mockOptions, {
         ...mockCommitDraft,
         schema: 'type Query { a: String }',
       })
-      const request = mockAxiosInstance.post.mock.calls[0][1] as {
+      const request = postedBody(0) as {
         variables: { additions: { path: string; contents: string }[] }
       }
       expect(request.variables.additions).toEqual([
@@ -364,84 +347,71 @@ describe('Error mapping', () => {
     })
 
     it('should not write the schema file if a commit draft has no schema', async () => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: { data: { commitCreate: { commit: { oid: 'new123' } } } },
-      } as Partial<AxiosResponse> as AxiosResponse)
+      mockFetch.mockResolvedValue(
+        jsonResponse({ data: { commitCreate: { commit: { oid: 'new123' } } } }),
+      )
 
-      await createCommit(mockOptions, mockAxiosInstance, mockCommitDraft)
-      const request = mockAxiosInstance.post.mock.calls[0][1] as {
+      await createCommit(mockOptions, mockCommitDraft)
+      const request = postedBody(0) as {
         variables: { additions: unknown[] }
       }
       expect(request.variables.additions).toEqual([])
     })
 
     it('should throw GitAdapterError with INTERNAL_ERROR when GitHub returns no commit', async () => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: { data: { commitCreate: null } },
-      } as Partial<AxiosResponse> as AxiosResponse)
+      mockFetch.mockResolvedValue(
+        jsonResponse({ data: { commitCreate: null } }),
+      )
 
       await expect(
-        createCommit(mockOptions, mockAxiosInstance, mockCommitDraft),
+        createCommit(mockOptions, mockCommitDraft),
       ).rejects.toMatchObject({ code: ErrorCode.INTERNAL_ERROR })
     })
 
     it('should throw GitAdapterError with CONFLICT when GraphQL returns STALE_DATA error', async () => {
-      const graphqlResponse: AxiosResponse = {
-        data: {
-          errors: [
-            {
-              type: 'STALE_DATA',
-              message: 'The expected head OID does not match',
-            },
-          ],
-        },
-      } as Partial<AxiosResponse> as AxiosResponse
+      const graphqlResponse = {
+        errors: [
+          {
+            type: 'STALE_DATA',
+            message: 'The expected head OID does not match',
+          },
+        ],
+      }
 
-      mockAxiosInstance.post.mockResolvedValue(graphqlResponse)
+      mockFetch.mockResolvedValue(jsonResponse(graphqlResponse))
 
-      await expect(
-        createCommit(mockOptions, mockAxiosInstance, mockCommitDraft),
-      ).rejects.toThrow(
+      await expect(createCommit(mockOptions, mockCommitDraft)).rejects.toThrow(
         new GitAdapterError(
           ErrorCode.CONFLICT,
-          JSON.stringify(graphqlResponse.data.errors),
+          JSON.stringify(graphqlResponse.errors),
         ),
       )
     })
   })
 
   describe('getFileHashes', () => {
-    it('should throw GitAdapterError with NOT_FOUND when axios returns 404', async () => {
-      const axiosError = new AxiosError('Not Found')
-      axiosError.response = {
-        status: 404,
-        data: { message: 'Repository not found' },
-      } as Partial<AxiosResponse> as AxiosResponse
+    it('should throw GitAdapterError with NOT_FOUND when GitHub responds with status 404', async () => {
+      mockFetch.mockResolvedValue(
+        jsonResponse({ message: 'Repository not found' }, 404),
+      )
 
-      mockAxiosInstance.get.mockRejectedValue(axiosError)
-
-      await expect(
-        getFileHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toThrow(
+      await expect(getFileHashes(mockOptions, 'abc123')).rejects.toThrow(
         new GitAdapterError(ErrorCode.NOT_FOUND, 'Repository not found'),
       )
     })
 
     it('should throw GitAdapterError with NOT_FOUND when the SHA identifies no commit', async () => {
-      const axiosError = new AxiosError('Unprocessable Entity')
-      axiosError.response = {
-        status: 422,
-        data: {
-          message:
-            'Invalid object requested. SHA must identify a commit or a tree.',
-        },
-      } as Partial<AxiosResponse> as AxiosResponse
+      mockFetch.mockResolvedValue(
+        jsonResponse(
+          {
+            message:
+              'Invalid object requested. SHA must identify a commit or a tree.',
+          },
+          422,
+        ),
+      )
 
-      mockAxiosInstance.get.mockRejectedValue(axiosError)
-
-      await expect(
-        getFileHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toThrow(
+      await expect(getFileHashes(mockOptions, 'abc123')).rejects.toThrow(
         new GitAdapterError(
           ErrorCode.NOT_FOUND,
           'Commit "abc123" not found in Git repository "test-owner/test-repo"',
@@ -449,35 +419,58 @@ describe('Error mapping', () => {
       )
     })
 
-    it('should throw GitAdapterError with INTERNAL_ERROR when response is undefined', async () => {
-      // Simulate axios.get resolving to undefined (no throw, but no response)
-      mockAxiosInstance.get.mockResolvedValue(
-        undefined as unknown as AxiosResponse,
-      )
+    it('should request the tree of the commit with the token', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({ truncated: false, tree: [] }))
 
-      await expect(
-        getFileHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toThrow(
+      await getFileHashes(mockOptions, 'abc123')
+
+      expect(mockFetch.mock.calls[0][0]).toBe(
+        'https://api.github.com/repos/test-owner/test-repo/git/trees/abc123?recursive=1',
+      )
+      expect(mockFetch.mock.calls[0][1]).toMatchObject({
+        method: 'GET',
+        headers: {
+          authorization: 'Bearer test-token',
+          accept: 'application/vnd.github+json',
+        },
+      })
+    })
+
+    it('should report a failed request with a response that is not JSON', async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 502,
+        json: () => Promise.reject(new SyntaxError('Unexpected token <')),
+      } as Response)
+
+      await expect(getFileHashes(mockOptions, 'abc123')).rejects.toThrow(
         new GitAdapterError(
           ErrorCode.INTERNAL_ERROR,
-          'Failed to fetch repository file list.',
+          'GitHub request failed with status 502',
+        ),
+      )
+    })
+
+    it('should report a request without response with INTERNAL_ERROR', async () => {
+      mockFetch.mockRejectedValue(new TypeError('fetch failed'))
+
+      await expect(getFileHashes(mockOptions, 'abc123')).rejects.toThrow(
+        new GitAdapterError(
+          ErrorCode.INTERNAL_ERROR,
+          'GitHub request failed: fetch failed',
         ),
       )
     })
 
     it('should throw GitAdapterError with INTERNAL_ERROR when API indicates truncated tree', async () => {
-      const truncatedResponse = {
-        data: {
-          truncated: true,
-          tree: [],
-        },
-      } as Partial<AxiosResponse> as AxiosResponse
+      const truncatedResponse = jsonResponse({
+        truncated: true,
+        tree: [],
+      })
 
-      mockAxiosInstance.get.mockResolvedValue(truncatedResponse)
+      mockFetch.mockResolvedValue(truncatedResponse)
 
-      await expect(
-        getFileHashes(mockOptions, mockAxiosInstance, 'abc123'),
-      ).rejects.toThrow(
+      await expect(getFileHashes(mockOptions, 'abc123')).rejects.toThrow(
         new GitAdapterError(
           ErrorCode.INTERNAL_ERROR,
           'Too many files in repository.',

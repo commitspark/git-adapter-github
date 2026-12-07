@@ -1,38 +1,30 @@
 import { ErrorCode, GitAdapterError } from '@commitspark/git-adapter'
-import { AxiosError, AxiosResponse } from 'axios'
+import type { ResponseBody } from './github-api/github-request.ts'
 
-export const handleHttpErrors = (error: unknown): never => {
-  if (error instanceof AxiosError) {
-    const status = error.response?.status
-    const message = error.response?.data?.message || error.message
+export const handleHttpErrors = (status: number, body: ResponseBody): never => {
+  const message = body?.message || `GitHub request failed with status ${status}`
 
-    switch (status) {
-      case 400:
-        throw new GitAdapterError(ErrorCode.BAD_REQUEST, message)
-      case 401:
-        throw new GitAdapterError(ErrorCode.UNAUTHORIZED, message)
-      case 403:
-        throw new GitAdapterError(ErrorCode.FORBIDDEN, message)
-      case 404:
-        throw new GitAdapterError(ErrorCode.NOT_FOUND, message)
-      case 409:
-        throw new GitAdapterError(ErrorCode.CONFLICT, message)
-      case 429:
-        throw new GitAdapterError(ErrorCode.TOO_MANY_REQUESTS, message)
-      default:
-        throw new GitAdapterError(ErrorCode.INTERNAL_ERROR, message)
-    }
+  switch (status) {
+    case 400:
+      throw new GitAdapterError(ErrorCode.BAD_REQUEST, message)
+    case 401:
+      throw new GitAdapterError(ErrorCode.UNAUTHORIZED, message)
+    case 403:
+      throw new GitAdapterError(ErrorCode.FORBIDDEN, message)
+    case 404:
+      throw new GitAdapterError(ErrorCode.NOT_FOUND, message)
+    case 409:
+      throw new GitAdapterError(ErrorCode.CONFLICT, message)
+    case 429:
+      throw new GitAdapterError(ErrorCode.TOO_MANY_REQUESTS, message)
+    default:
+      throw new GitAdapterError(ErrorCode.INTERNAL_ERROR, message)
   }
-
-  throw new GitAdapterError(
-    ErrorCode.INTERNAL_ERROR,
-    error instanceof Error ? error.message : 'Unknown error',
-  )
 }
 
-export const handleGraphQLErrors = (response: AxiosResponse): void => {
-  if (response.data.errors) {
-    const errors = response.data.errors
+export const handleGraphQLErrors = (body: ResponseBody): void => {
+  if (body.errors) {
+    const errors = body.errors
     const errorMessage = JSON.stringify(errors)
     const errorType: string | undefined = errors[0]?.type
 

@@ -1,5 +1,3 @@
-import { AxiosCacheInstance } from 'axios-cache-interceptor'
-import { AxiosResponse } from 'axios'
 import { ErrorCode } from '@commitspark/git-adapter'
 import {
   createCommit,
@@ -15,18 +13,29 @@ describe('Entry hashes', () => {
     accessToken: 'test-token',
   }
 
-  let mockAxiosInstance: jest.Mocked<AxiosCacheInstance>
+  let mockFetch: jest.SpiedFunction<typeof fetch>
+
+  const jsonResponse = (body: unknown, status = 200) =>
+    ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    }) as Response
+
+  const postedBody = (callIndex: number) =>
+    JSON.parse(mockFetch.mock.calls[callIndex][1]?.body as string) as unknown
 
   beforeEach(() => {
-    mockAxiosInstance = {
-      post: jest.fn(),
-      get: jest.fn(),
-    } as unknown as jest.Mocked<AxiosCacheInstance>
+    mockFetch = jest.spyOn(globalThis, 'fetch')
+  })
+
+  afterEach(() => {
+    mockFetch.mockRestore()
   })
 
   it('should list entry files with their blob hash', async () => {
-    mockAxiosInstance.get.mockResolvedValue({
-      data: {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
         truncated: false,
         tree: [
           {
@@ -60,20 +69,18 @@ describe('Entry hashes', () => {
             sha: 'sha-s',
           },
         ],
-      },
-    } as Partial<AxiosResponse> as AxiosResponse)
+      }),
+    )
 
-    await expect(
-      getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-    ).resolves.toEqual([
+    await expect(getEntryHashes(mockOptions, 'abc123')).resolves.toEqual([
       { id: 'a', hash: 'sha-a' },
       { id: 'b', hash: 'sha-b' },
     ])
   })
 
   it('should list entry files in subfolders with their path as ID', async () => {
-    mockAxiosInstance.get.mockResolvedValue({
-      data: {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
         truncated: false,
         tree: [
           {
@@ -89,20 +96,18 @@ describe('Entry hashes', () => {
             sha: 'sha-b',
           },
         ],
-      },
-    } as Partial<AxiosResponse> as AxiosResponse)
+      }),
+    )
 
-    await expect(
-      getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-    ).resolves.toEqual([
+    await expect(getEntryHashes(mockOptions, 'abc123')).resolves.toEqual([
       { id: 'blog/2024/a', hash: 'sha-a' },
       { id: 'blog/b', hash: 'sha-b' },
     ])
   })
 
   it('should ignore hidden files and folders and symbolic links', async () => {
-    mockAxiosInstance.get.mockResolvedValue({
-      data: {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
         truncated: false,
         tree: [
           {
@@ -142,34 +147,29 @@ describe('Entry hashes', () => {
             sha: 'sha-d',
           },
         ],
-      },
-    } as Partial<AxiosResponse> as AxiosResponse)
+      }),
+    )
 
-    await expect(
-      getEntryHashes(mockOptions, mockAxiosInstance, 'abc123'),
-    ).resolves.toEqual([{ id: 'folder/d', hash: 'sha-d' }])
+    await expect(getEntryHashes(mockOptions, 'abc123')).resolves.toEqual([
+      { id: 'folder/d', hash: 'sha-d' },
+    ])
   })
 
   it('should retrieve entries in subfolders', async () => {
-    mockAxiosInstance.post.mockResolvedValue({
-      data: {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
         data: {
           repository: {
             commit: { oid: 'abc123' },
             file0: { text: 'metadata:\n  type: A\ndata:\n  field: value\n' },
           },
         },
-      },
-    } as Partial<AxiosResponse> as AxiosResponse)
-
-    const entries = await getEntriesByIds(
-      mockOptions,
-      mockAxiosInstance,
-      'abc123',
-      ['blog/a'],
+      }),
     )
 
-    const query = mockAxiosInstance.post.mock.calls[0][1] as { query: string }
+    const entries = await getEntriesByIds(mockOptions, 'abc123', ['blog/a'])
+
+    const query = postedBody(0) as { query: string }
     expect(query.query).toContain('"abc123:commitspark/entries/blog/a.yaml"')
     expect(entries).toEqual([
       { id: 'blog/a', metadata: { type: 'A' }, data: { field: 'value' } },
@@ -180,15 +180,15 @@ describe('Entry hashes', () => {
     'should reject invalid entry ID %s without querying GitHub',
     async (id) => {
       await expect(
-        getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', [id]),
+        getEntriesByIds(mockOptions, 'abc123', [id]),
       ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST })
-      expect(mockAxiosInstance.post).not.toHaveBeenCalled()
+      expect(mockFetch).not.toHaveBeenCalled()
     },
   )
 
   it('should retrieve only requested entries', async () => {
-    mockAxiosInstance.post.mockResolvedValue({
-      data: {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
         data: {
           repository: {
             commit: { oid: 'abc123' },
@@ -196,18 +196,16 @@ describe('Entry hashes', () => {
             file1: null,
           },
         },
-      },
-    } as Partial<AxiosResponse> as AxiosResponse)
-
-    const entries = await getEntriesByIds(
-      mockOptions,
-      mockAxiosInstance,
-      'abc123',
-      ['a', 'missing'],
+      }),
     )
 
-    expect(mockAxiosInstance.post).toHaveBeenCalledTimes(1)
-    const query = mockAxiosInstance.post.mock.calls[0][1] as { query: string }
+    const entries = await getEntriesByIds(mockOptions, 'abc123', [
+      'a',
+      'missing',
+    ])
+
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    const query = postedBody(0) as { query: string }
     expect(query.query).toContain('"abc123:commitspark/entries/a.yaml"')
     expect(query.query).toContain('"abc123:commitspark/entries/missing.yaml"')
     expect(entries).toEqual([
@@ -227,16 +225,16 @@ describe('Entry hashes', () => {
   ])(
     'should report an entry file with %s as invalid repository data',
     async (_description, text, message) => {
-      mockAxiosInstance.post.mockResolvedValue({
-        data: {
+      mockFetch.mockResolvedValue(
+        jsonResponse({
           data: {
             repository: { commit: { oid: 'abc123' }, file0: { text: text } },
           },
-        },
-      } as Partial<AxiosResponse> as AxiosResponse)
+        }),
+      )
 
       await expect(
-        getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
+        getEntriesByIds(mockOptions, 'abc123', ['a']),
       ).rejects.toMatchObject({
         code: ErrorCode.BAD_REPOSITORY_DATA,
         message: expect.stringContaining(`Entry file of entry "a" ${message}`),
@@ -245,47 +243,51 @@ describe('Entry hashes', () => {
   )
 
   it('should report an unknown commit as not found instead of returning no entries', async () => {
-    mockAxiosInstance.post.mockResolvedValue({
-      data: { data: { repository: { commit: null, file0: null } } },
-    } as Partial<AxiosResponse> as AxiosResponse)
+    mockFetch.mockResolvedValue(
+      jsonResponse({ data: { repository: { commit: null, file0: null } } }),
+    )
 
     await expect(
-      getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
+      getEntriesByIds(mockOptions, 'abc123', ['a']),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
-    const query = mockAxiosInstance.post.mock.calls[0][1] as { query: string }
+    const query = postedBody(0) as { query: string }
     expect(query.query).toContain('commit: object(expression: "abc123")')
   })
 
   it('should report a hash of an object that is no commit as not found', async () => {
-    mockAxiosInstance.post.mockResolvedValue({
-      data: { data: { repository: { commit: {}, file0: { text: 'x' } } } },
-    } as Partial<AxiosResponse> as AxiosResponse)
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        data: { repository: { commit: {}, file0: { text: 'x' } } },
+      }),
+    )
 
     await expect(
-      getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
+      getEntriesByIds(mockOptions, 'abc123', ['a']),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
   })
 
   it('should skip an entry path that is a folder', async () => {
-    mockAxiosInstance.post.mockResolvedValue({
-      data: { data: { repository: { commit: { oid: 'abc123' }, file0: {} } } },
-    } as Partial<AxiosResponse> as AxiosResponse)
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        data: { repository: { commit: { oid: 'abc123' }, file0: {} } },
+      }),
+    )
 
     await expect(
-      getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', ['a']),
+      getEntriesByIds(mockOptions, 'abc123', ['a']),
     ).resolves.toEqual([])
   })
 
   it('should not query GitHub when no entries are requested', async () => {
-    await expect(
-      getEntriesByIds(mockOptions, mockAxiosInstance, 'abc123', []),
-    ).resolves.toEqual([])
-    expect(mockAxiosInstance.post).not.toHaveBeenCalled()
+    await expect(getEntriesByIds(mockOptions, 'abc123', [])).resolves.toEqual(
+      [],
+    )
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('should reject commits with invalid entry IDs without calling GitHub', async () => {
     await expect(
-      createCommit(mockOptions, mockAxiosInstance, {
+      createCommit(mockOptions, {
         ref: 'main',
         parentSha: 'abc123',
         message: 'test',
@@ -299,6 +301,6 @@ describe('Entry hashes', () => {
         ],
       }),
     ).rejects.toMatchObject({ code: ErrorCode.BAD_REQUEST })
-    expect(mockAxiosInstance.post).not.toHaveBeenCalled()
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 })
