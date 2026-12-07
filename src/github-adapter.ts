@@ -1,4 +1,3 @@
-import { AxiosCacheInstance, CacheAxiosResponse } from 'axios-cache-interceptor'
 import {
   Commit,
   CommitDraft,
@@ -25,22 +24,16 @@ import {
   getPathSchema,
 } from './util/path-factory.ts'
 import { createEntriesFromFileContent } from './util/entry-factory.ts'
-import { handleGraphQLErrors, handleHttpErrors } from './errors.ts'
 import { getEntryContent } from './github-api/get-entry-content.ts'
 import { getFileHashes } from './github-api/get-file-hashes.ts'
-import { cacheOnlyIf } from './axios/cached-instance.ts'
-import { ENTRY_EXTENSION, GITHUB_GRAPHQL_API_URL } from './types.ts'
+import { ENTRY_EXTENSION } from './types.ts'
+import { postGraphQL } from './github-api/github-request.ts'
 
 export const getEntryHashes = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
-  axiosCacheInstance: AxiosCacheInstance,
   commitHash: string,
 ): Promise<EntryHash[]> => {
-  const fileHashes = await getFileHashes(
-    gitRepositoryOptions,
-    axiosCacheInstance,
-    commitHash,
-  )
+  const fileHashes = await getFileHashes(gitRepositoryOptions, commitHash)
 
   const pathEntryFolder = getPathEntryFolder(gitRepositoryOptions)
   return fileHashes
@@ -57,7 +50,6 @@ export const getEntryHashes = async (
 
 export const getEntriesByIds = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
-  axiosCacheInstance: AxiosCacheInstance,
   commitHash: string,
   ids: string[],
 ): Promise<Entry[]> => {
@@ -68,7 +60,6 @@ export const getEntriesByIds = async (
 
   const filePathsContentMap = await getEntryContent(
     gitRepositoryOptions,
-    axiosCacheInstance,
     commitHash,
     ids.map((id) => getPathEntry(gitRepositoryOptions, id)),
   )
@@ -78,54 +69,24 @@ export const getEntriesByIds = async (
 
 export const getSchema = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
-  axiosCacheInstance: AxiosCacheInstance,
   commitHash: string,
 ): Promise<string> => {
   const repositoryOwner = gitRepositoryOptions.repositoryOwner
   const repositoryName = gitRepositoryOptions.repositoryName
-  const token = gitRepositoryOptions.accessToken
   const schemaFilePath = getPathSchema(gitRepositoryOptions)
 
-  const queryContent = createSingleBlobContentQuery()
+  const response = await postGraphQL(
+    gitRepositoryOptions,
+    createSingleBlobContentQuery(),
+    {
+      repositoryOwner: repositoryOwner,
+      repositoryName: repositoryName,
+      commitHash: commitHash,
+      expression: `${commitHash}:${schemaFilePath}`,
+    },
+  )
 
-  let response: CacheAxiosResponse | undefined
-  try {
-    response = await axiosCacheInstance.post(
-      GITHUB_GRAPHQL_API_URL,
-      {
-        query: queryContent,
-        variables: {
-          repositoryOwner: repositoryOwner,
-          repositoryName: repositoryName,
-          commitHash: commitHash,
-          expression: `${commitHash}:${schemaFilePath}`,
-        },
-      },
-      {
-        headers: {
-          authorization: `Bearer ${token}`,
-        },
-        // a missing commit may be pushed later
-        cache: cacheOnlyIf(
-          (response) =>
-            response.data?.data?.repository?.commit?.oid !== undefined,
-        ),
-      },
-    )
-  } catch (error) {
-    handleHttpErrors(error)
-  }
-
-  if (!response) {
-    throw new GitAdapterError(
-      ErrorCode.INTERNAL_ERROR,
-      `Failed to fetch schema`,
-    )
-  }
-
-  handleGraphQLErrors(response)
-
-  const repository = response.data?.data?.repository
+  const repository = response.data?.repository
   // an object that is no commit, e.g. a tree, yields an empty object without `oid`
   if (!repository?.commit?.oid) {
     throw new GitAdapterError(
@@ -147,46 +108,20 @@ export const getSchema = async (
 
 export const getLatestCommitHash = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
-  axiosCacheInstance: AxiosCacheInstance,
   ref: string,
 ): Promise<string> => {
-  const token = gitRepositoryOptions.accessToken
+  const response = await postGraphQL(
+    gitRepositoryOptions,
+    createLatestCommitQuery(),
+    {
+      repositoryOwner: gitRepositoryOptions.repositoryOwner,
+      repositoryName: gitRepositoryOptions.repositoryName,
+      ref: ref,
+      branchRef: `refs/heads/${ref}`,
+    },
+  )
 
-  const queryLatestCommit = createLatestCommitQuery()
-
-  let response: CacheAxiosResponse | undefined
-  try {
-    response = await axiosCacheInstance.post(
-      GITHUB_GRAPHQL_API_URL,
-      {
-        query: queryLatestCommit,
-        variables: {
-          repositoryOwner: gitRepositoryOptions.repositoryOwner,
-          repositoryName: gitRepositoryOptions.repositoryName,
-          ref: ref,
-          branchRef: `refs/heads/${ref}`,
-        },
-      },
-      {
-        cache: false, // must not use cache, so we always get the branch's current head
-        headers: {
-          authorization: `Bearer ${token}`,
-        },
-      },
-    )
-  } catch (error) {
-    handleHttpErrors(error)
-  }
-
-  if (!response) {
-    throw new GitAdapterError(
-      ErrorCode.INTERNAL_ERROR,
-      'Failed to fetch latest commit',
-    )
-  }
-  handleGraphQLErrors(response)
-
-  if (!response.data.data.repository) {
+  if (!response.data.repository) {
     throw new GitAdapterError(
       ErrorCode.NOT_FOUND,
       `No repository found "${gitRepositoryOptions.repositoryOwner}/${gitRepositoryOptions.repositoryName}"`,
@@ -197,7 +132,7 @@ export const getLatestCommitHash = async (
   //
   // an annotated tag points to a tag object, which points to the commit; refs and expressions that do not lead to a
   // commit yield no `oid`, as only commits are selected
-  const repository = response.data.data.repository
+  const repository = response.data.repository
   const lastCommit =
     repository.branch?.target?.oid ??
     repository.ref?.target?.oid ??
@@ -222,11 +157,9 @@ export const getLatestCommitHash = async (
  */
 export const createCommit = async (
   gitRepositoryOptions: GitHubRepositoryOptions,
-  axiosCacheInstance: AxiosCacheInstance,
   commitDraft: CommitDraft,
 ): Promise<Commit> => {
   commitDraft.entries.forEach((entryDraft) => validateEntryId(entryDraft.id))
-  const token = gitRepositoryOptions.accessToken
   const pathEntryFolder = getPathEntryFolder(gitRepositoryOptions)
 
   const { additions, deletions } = convertEntriesToActions(
@@ -242,52 +175,29 @@ export const createCommit = async (
     )
   }
 
-  const mutateCommit = createCommitMutation()
   const commitMessage = createCommitMessage(commitDraft)
 
-  let response: CacheAxiosResponse | undefined
-  try {
-    response = await axiosCacheInstance.post(
-      GITHUB_GRAPHQL_API_URL,
-      {
-        query: mutateCommit,
-        variables: {
-          repositoryNameWithOwner: `${gitRepositoryOptions.repositoryOwner}/${gitRepositoryOptions.repositoryName}`,
-          branchName: commitDraft.ref,
-          commitHeadline: commitMessage.headline,
-          commitBody: commitMessage.body,
-          precedingCommitSha: commitDraft.parentSha,
-          additions: additions,
-          deletions: deletions,
-        },
-      },
-      {
-        cache: false,
-        headers: {
-          authorization: `Bearer ${token}`,
-        },
-      },
-    )
-  } catch (error) {
-    handleHttpErrors(error)
-  }
+  // `createCommitOnBranch` reports failures such as a moved branch as GraphQL errors, thrown by postGraphQL()
+  const response = await postGraphQL(
+    gitRepositoryOptions,
+    createCommitMutation(),
+    {
+      repositoryNameWithOwner: `${gitRepositoryOptions.repositoryOwner}/${gitRepositoryOptions.repositoryName}`,
+      branchName: commitDraft.ref,
+      commitHeadline: commitMessage.headline,
+      commitBody: commitMessage.body,
+      precedingCommitSha: commitDraft.parentSha,
+      additions: additions,
+      deletions: deletions,
+    },
+  )
 
-  if (!response) {
-    throw new GitAdapterError(
-      ErrorCode.INTERNAL_ERROR,
-      `Failed to create commit`,
-    )
-  }
-
-  handleGraphQLErrors(response)
-
-  // `createCommitOnBranch` reports failures such as a moved branch as GraphQL errors handled above
   const commitHash: string | undefined =
-    response.data.data?.commitCreate?.commit?.oid
+    response.data?.commitCreate?.commit?.oid
   if (!commitHash) {
     throw new GitAdapterError(
       ErrorCode.INTERNAL_ERROR,
-      `Failed to create commit: ${JSON.stringify(response.data)}`,
+      `Failed to create commit: ${JSON.stringify(response)}`,
     )
   }
 
